@@ -1,0 +1,13 @@
+# Pretrained scenes are not redistributable: fetch them with tools/download_scenes.sh
+# (checksums are kept in scenes/SHA256SUMS)
+scenes/*.splat
+scenes/*.part
+
+# Local / personal files that are not part of the project
+6.CS-IV-year.pdf
+.claude/
+
+# LaTeX by-products
+paper/*.log
+paper/*.aux
+paper/*.xdv

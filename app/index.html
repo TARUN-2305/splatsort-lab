@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SplatSort Lab</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>SplatSort Lab</h1>
+    <span>How wrong does a Gaussian-splat image get when its depth order was sorted for a different pose?</span>
+  </div>
+  <div class="scene">
+    <select id="sceneSel" title="Scene">
+      <option value="procedural">Procedural room (with far splats)</option>
+      <option value="procedural-nosky">Procedural room (no far splats)</option>
+      <option value="file">Open .splat file…</option>
+    </select>
+    <input type="file" id="fileIn" accept=".splat" hidden>
+    <div class="chips" id="status"></div>
+  </div>
+</header>
+
+<main>
+  <section class="stage">
+    <div class="labels">
+      <div>Reference <small>fresh per-eye view-z sort</small></div>
+      <div>Approximate <small id="apxLabel"></small></div>
+      <div>Error <small id="gainLabel"></small></div>
+    </div>
+    <canvas id="gl" tabindex="0" title="Drag to look around · W A S D / Q E to move"></canvas>
+
+    <div class="readouts">
+      <div class="ro hl"><b id="roDth">–</b><span>sort-pose offset Δθ</span></div>
+      <div class="ro"><b id="roPx5">–</b><span>pixels with error &gt; 0.05</span></div>
+      <div class="ro"><b id="roPx2">–</b><span>pixels with error &gt; 2/255</span></div>
+      <div class="ro"><b id="roPsnr">–</b><span>PSNR vs reference</span></div>
+      <div class="ro"><b id="roInv">–</b><span>visible pairs out of order</span></div>
+      <div class="ro"><b id="roShift">–</b><span>eye shift sort→render</span></div>
+      <div class="ro"><b id="roSort">–</b><span>sort time (this key)</span></div>
+    </div>
+
+    <div class="lower">
+      <div class="box">
+        <h3><span id="chartTitle">Error vs sort-pose offset</span>
+          <select id="metricSel" title="Metric">
+            <option value="px5">% px error &gt; 0.05</option>
+            <option value="px2">% px error &gt; 2/255</option>
+            <option value="inv">% pairs out of order</option>
+            <option value="mae">mean max-channel error</option>
+          </select>
+        </h3>
+        <canvas id="chart"></canvas>
+      </div>
+      <div class="box">
+        <h3><span>Log</span><button class="act" id="clearLog">clear</button></h3>
+        <pre id="log"></pre>
+      </div>
+    </div>
+  </section>
+
+  <aside>
+    <fieldset>
+      <legend>Sort-pose mismatch</legend>
+      <div class="seg" data-bind="mismatch"><button data-v="angle">Angle</button><button data-v="time">Sort age × head speed</button></div>
+      <div id="angleCtl">
+        <div class="row"><label for="dth">Δθ (sort lags render)</label><output id="dthOut"></output></div>
+        <input type="range" id="dth" data-bind="dth" data-num min="0" max="45" step="0.25">
+      </div>
+      <div id="timeCtl">
+        <div class="row"><label for="ageMs">Sort age</label><output id="ageMsOut"></output></div>
+        <input type="range" id="ageMs" data-bind="ageMs" data-num min="0" max="500" step="1">
+        <div class="row"><label for="speed">Head speed</label><output id="speedOut"></output></div>
+        <input type="range" id="speed" data-bind="speed" data-num min="0" max="400" step="5">
+      </div>
+      <div class="row"><label>Rotation axis</label></div>
+      <div class="seg" data-bind="axis"><button data-v="yaw">Yaw</button><button data-v="pitch">Pitch</button></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Sort key</legend>
+      <div class="seg" data-bind="key"><button data-v="z" class="key-z">View depth z</button><button data-v="radial" class="key-radial">Radial</button><button data-v="pivot" class="key-pivot">Neck pivot</button></div>
+      <p class="hint">z is what 3DGS models are trained with. Radial = distance to the eye. Pivot = distance to the neck pivot.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Head model</legend>
+      <div class="seg" data-bind="model"><button data-v="eye">Rotate about eye</button><button data-v="neck">Neck pivot</button></div>
+      <p class="hint">Neck pivot: eye 7.5 cm above, 8.05 cm in front of the pivot (Oculus SDK default), so turning the head also moves the eye.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Stereo</legend>
+      <div class="row"><label>Rendered eye</label></div>
+      <div class="seg" data-bind="eye" data-num><button data-v="-1">Left</button><button data-v="0">Centre</button><button data-v="1">Right</button></div>
+      <div class="row"><label>Sort computed for</label></div>
+      <div class="seg" data-bind="src"><button data-v="own">This eye</button><button data-v="centre">Centre eye (shared)</button></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Key encoding</legend>
+      <div class="seg" data-bind="mode"><button data-v="exact">exact</button><button data-v="f32">f32</button><button data-v="f16">f16</button><button data-v="linear" title="linear over all keys, incl. splats behind the camera">linear</button><button data-v="linvis" title="linear over [near, max]">lin-vis</button><button data-v="log">log</button></div>
+      <div class="row"><label for="bits">Bits (linear / lin-vis / log)</label><output id="bitsOut"></output></div>
+      <input type="range" id="bits" data-bind="bits" data-num min="4" max="24" step="1">
+    </fieldset>
+
+    <fieldset>
+      <legend>Display</legend>
+      <div class="row"><label for="gain">Error gain</label><output id="gainOut"></output></div>
+      <input type="range" id="gain" data-bind="gainLog" data-num min="0" max="5" step="1">
+      <div class="row"><label for="res">Panel resolution</label>
+        <select id="res" data-bind="res" data-num><option>256</option><option selected>384</option><option>512</option></select></div>
+      <div class="row"><label for="poseSel">View</label><select id="poseSel"></select></div>
+      <div class="btns"><button class="act" id="addPose">Add view as experiment pose</button><button class="act" id="savePoses">Save poses</button></div>
+      <p class="hint">Drag the left panels to look around, W A S D / Q E to move (hold Shift for faster).</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Demonstrations</legend>
+      <div class="btns">
+        <button class="act primary" id="sweepBtn">Sweep Δθ for this view</button>
+        <button class="act" id="playBtn">Play head turn</button>
+        <button class="act" id="testBtn">Self-test</button>
+      </div>
+      <p class="hint">Playback simulates an asynchronous sort whose age is the "Sort age" slider (90 Hz frames, minimum-jerk head turns up to ~230°/s).</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Experiment runner</legend>
+      <div class="checks" id="expChecks">
+        <label><input type="checkbox" value="e1" checked> E1 stale</label>
+        <label><input type="checkbox" value="e2" checked> E2 stereo</label>
+        <label><input type="checkbox" value="e3" checked> E3 encoding</label>
+        <label><input type="checkbox" value="e4"> E4 playback</label>
+        <label><input type="checkbox" value="timing"> T timing</label>
+      </div>
+      <div class="row"><label for="expRes">Resolution</label><select id="expRes"><option>256</option><option>384</option><option selected>512</option><option>768</option></select></div>
+      <div class="row"><label for="expPoses">Max poses</label><input type="number" id="expPoses" min="1" max="64" value="12" style="width:64px"></div>
+      <div class="btns"><button class="act primary" id="runBtn">Run experiments</button><button class="act" id="stopBtn" disabled>Stop</button></div>
+      <progress id="prog" max="1" value="0"></progress>
+      <p class="hint" id="runInfo">Results are saved to <code>results/</code> by the local server.</p>
+    </fieldset>
+  </aside>
+</main>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
